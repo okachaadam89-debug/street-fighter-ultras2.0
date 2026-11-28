@@ -1,42 +1,78 @@
 
-name: Build Android APK
+name: Build Street Fighter Ultras APK
 
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches:
+      - main
+
+permissions:
+  contents: read
 
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout
+      - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup Java
+      - name: Set up Java 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
+      - name: Configure Android SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -name sdkmanager -type f | head -n 1)"
+          yes | "$SDKMANAGER" --licenses >/dev/null || true
+          "$SDKMANAGER" --install "platform-tools" "platforms;android-35" "build-tools;35.0.0"
 
-      - name: Install SDK
-        run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+      - name: Find and extract ZIP
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/project"
+          if ! find . -type f \( -name settings.gradle -o -name settings.gradle.kts \) | grep -q .; then
+            ZIP_FILE="$(find . -maxdepth 3 -type f -iname '*.zip' | head -n 1 || true)"
+            if [ -z "$ZIP_FILE" ]; then
+              echo "No Android project or ZIP found"
+              exit 1
+            fi
+            unzip -q "$ZIP_FILE" -d "$RUNNER_TEMP/project"
+          fi
 
-      - name: Setup Gradle
+      - name: Locate Android project
+        id: project
+        shell: bash
+        run: |
+          set -euo pipefail
+          ROOT="."
+          if ! find "$ROOT" -type f \( -name settings.gradle -o -name settings.gradle.kts \) | grep -q .; then
+            ROOT="$RUNNER_TEMP/project"
+          fi
+          SETTINGS="$(find "$ROOT" -type f \( -name settings.gradle -o -name settings.gradle.kts \) | head -n 1)"
+          PROJECT_DIR="$(dirname "$SETTINGS")"
+          echo "dir=$PROJECT_DIR" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
 
       - name: Build APK
-        working-directory: Street_Fighter_Ultras_Edition
+        working-directory: ${{ steps.project.outputs.dir }}
         run: gradle --no-daemon assembleDebug
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: Street-Fighter-Ultras-APK
-          path: Street_Fighter_Ultras_Edition/app/build/outputs/apk/debug/app-debug.apk
+          path: ${{ steps.project.outputs.dir }}/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
           
